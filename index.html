@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Шумомер и нива на гласа — за класната стая</title>
+<meta name="description" content="Шумомер за клас с 5 нива на гласа. Работи офлайн, без запис, без мрежа, без акаунт.">
+<style>
+  :root{--bg:#0e1116;--fg:#e8eef5;--dim:#7c8794;--ok:#2ecc71;--warn:#f1c40f;--bad:#e74c3c;
+        --panel:#171d25;--line:#263040}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
+    font-family:system-ui,"DejaVu Sans",Arial,sans-serif;overflow:hidden;user-select:none}
+  #wrap{height:100%;display:flex;flex-direction:column;gap:1vh;padding:1.4vh 2vw}
+  header{display:flex;align-items:center;gap:.8rem;font-size:2vh;color:var(--dim);flex-wrap:wrap}
+  header b{color:var(--fg);font-size:2.3vh}
+  header .sp{flex:1}
+  button,select{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:8px;
+    padding:.55em .9em;font-size:1.55vh;cursor:pointer}
+  button:hover{border-color:#3d8bfd}
+  .tg{display:flex;align-items:center;gap:.35rem;font-size:1.55vh}
+  .tg button{padding:.5em .7em;min-width:2.4em;font-weight:600}
+  .tg button.on{background:#1d4ed8;border-color:#3d8bfd;color:#fff}
+
+  #board{flex:1;display:flex;flex-direction:column;justify-content:center;gap:1.6vh;position:relative}
+
+  /* voice-level strip */
+  #levels{display:flex;gap:.7vw}
+  .lvl{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    padding:1vh .8vw;display:flex;align-items:center;gap:.7vw;opacity:.55;transition:.12s}
+  .lvl .n{font-size:5vh;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+  .lvl .t{display:flex;flex-direction:column}
+  .lvl .t b{font-size:2vh;font-weight:600}
+  .lvl .t span{font-size:1.5vh;color:var(--dim)}
+  .lvl.now{opacity:1;transform:translateY(-2px);box-shadow:0 0 0 2px #3d8bfd inset}
+  .lvl.target{border-color:#f1c40f;border-style:dashed}
+  .lvl.now[data-l="0"]{box-shadow:0 0 0 2px var(--ok) inset}
+  .lvl.now[data-l="1"]{box-shadow:0 0 0 2px #62d26f inset}
+  .lvl.now[data-l="2"]{box-shadow:0 0 0 2px #f1c40f inset}
+  .lvl.now[data-l="3"]{box-shadow:0 0 0 2px #e67e22 inset}
+  .lvl.now[data-l="4"]{box-shadow:0 0 0 2px var(--bad) inset}
+
+  #meter{position:relative;height:26vh;background:#0a0d12;border-radius:16px;overflow:hidden;
+    border:1px solid #1c2531}
+  #fill{position:absolute;left:0;bottom:0;width:0%;height:100%;
+    background:linear-gradient(90deg,var(--ok),#8bd450 55%,var(--warn) 72%,var(--bad) 100%);
+    transition:width .07s linear}
+  #thr{position:absolute;top:0;bottom:0;width:4px;background:#fff;opacity:.85;box-shadow:0 0 12px #fff}
+  #peak{position:absolute;top:0;bottom:0;width:2px;background:#fff;opacity:.35}
+  #ticks{position:absolute;inset:0;pointer-events:none;
+    background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),#223 0 10%)}
+  #lmark{position:absolute;inset:0;pointer-events:none}
+
+  #readout{display:flex;align-items:flex-end;gap:3vw}
+  #num{font-size:18vh;line-height:.85;font-weight:700;font-variant-numeric:tabular-nums}
+  #num small{font-size:3.2vh;color:var(--dim);font-weight:400}
+  #stats{display:flex;flex-direction:column;gap:.5vh;font-size:2.1vh;color:var(--dim);padding-bottom:1.2vh}
+  #stats .v{color:var(--fg);font-variant-numeric:tabular-nums}
+  #state{font-size:4.4vh;font-weight:700;letter-spacing:.02em;text-align:right}
+  #hint{font-size:1.5vh;color:var(--dim)}
+  .hl{color:#9fb3c8}
+  .over{animation:flash .45s infinite alternate}
+  @keyframes flash{from{background:var(--bg)}to{background:#3a1010}}
+  #deny{display:none;background:var(--panel);border:1px solid var(--bad);border-radius:12px;
+    padding:1.6vh;font-size:1.8vh;line-height:1.5}
+  footer{font-size:1.35vh;color:#5a6472}
+
+  /* full-screen contract board */
+  #contract{position:fixed;inset:0;background:#0b0f14;display:none;flex-direction:column;
+    padding:2.4vh 3vw;gap:1.6vh;z-index:50}
+  #contract.show{display:flex}
+  #contract header{color:var(--fg);font-size:2.4vh}
+  #cards{flex:1;display:flex;gap:1vw}
+  .card{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:18px;
+    padding:2vh 1.4vw;display:flex;flex-direction:column;gap:1vh;position:relative;overflow:hidden}
+  .card .bn{font-size:13vh;font-weight:900;line-height:.8;opacity:.9}
+  .card h3{margin:0;font-size:3.4vh}
+  .card p{margin:0;font-size:2.1vh;color:#a9b7c6;line-height:1.35}
+  .card .ex{font-size:1.8vh;color:var(--dim);margin-top:auto}
+  .card.tgt{border-color:#f1c40f;box-shadow:0 0 0 3px rgba(241,196,15,.25) inset}
+  .card[data-l="0"] .bn{color:#2ecc71}
+  .card[data-l="1"] .bn{color:#62d26f}
+  .card[data-l="2"] .bn{color:#f1c40f}
+  .card[data-l="3"] .bn{color:#e67e22}
+  .card[data-l="4"] .bn{color:#e74c3c}
+  #contract footer{font-size:1.8vh;color:var(--dim)}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header>
+    <b>Шумомер</b>
+    <span class="tg">Цел:
+      <button data-t="0">0</button><button data-t="1">1</button><button data-t="2">2</button>
+      <button data-t="3">3</button><button data-t="4">4</button>
+    </span>
+    <span class="sp"></span>
+    <span class="tg">Чувствителност <input id="sens" type="range" min="0.5" max="3" step="0.05" value="1" style="width:12vw"></span>
+    <select id="dev" title="Микрофон"></select>
+    <button id="btnStart">Старт</button>
+    <button id="btnContract" title="Дъска с нивата (V)">Нива на гласа</button>
+    <button id="btnFs" title="F">Цял екран</button>
+    <button id="btnReset" title="R">Нулиране</button>
+  </header>
+
+  <div id="board">
+    <div id="levels">
+      <div class="lvl" data-l="0"><div class="n">0</div><div class="t"><b>Тишина</b><span>сам, тест, четене</span></div></div>
+      <div class="lvl" data-l="1"><div class="n">1</div><div class="t"><b>Шепот</b><span>питам съседа</span></div></div>
+      <div class="lvl" data-l="2"><div class="n">2</div><div class="t"><b>По двойки</b><span>работа по задача</span></div></div>
+      <div class="lvl" data-l="3"><div class="n">3</div><div class="t"><b>Представяне</b><span>говори един</span></div></div>
+      <div class="lvl" data-l="4"><div class="n">4</div><div class="t"><b>Прекалено</b><span>извън целта</span></div></div>
+    </div>
+
+    <div id="meter">
+      <div id="ticks"></div>
+      <div id="lmark"></div>
+      <div id="fill"></div>
+      <div id="peak"></div>
+      <div id="thr"></div>
+    </div>
+
+    <div id="readout">
+      <div id="num">0<small> условно ниво 0–100</small></div>
+      <div id="stats">
+        <div>Праг: <span class="v" id="sThr">—</span></div>
+        <div>Целево ниво: <span class="v" id="sTgt">2</span></div>
+        <div>Тишина подред: <span class="v" id="sStreak">0 s</span></div>
+        <div>Над целта: <span class="v" id="sOver">0 s</span></div>
+        <div>Пик: <span class="v" id="sPeak">0</span></div>
+      </div>
+      <div style="flex:1"></div>
+      <div id="state">—</div>
+    </div>
+
+    <div id="hint">Плъзни по скалата, за да смениш прага. Клавиши: <span class="hl">V</span> нива на гласа,
+      <span class="hl">F</span> цял екран, <span class="hl">↑/↓</span> праг, <span class="hl">Space</span> пауза,
+      <span class="hl">R</span> нулиране.</div>
+    <div id="deny"></div>
+  </div>
+
+  <footer>Микрофонът се използва само за измерване на силата на звука в браузъра. Нищо не се записва,
+    не се изпраща по мрежата и не се съхранява на диска.</footer>
+</div>
+
+<div id="contract">
+  <header><b>Нива на гласа в часа</b> <span style="color:#7c8794">— договорка с класа · избраната цел е оградена</span></header>
+  <div id="cards">
+    <div class="card" data-l="0"><div class="bn">0</div><h3>Тишина</h3>
+      <p>Никой не говори. Работим самостоятелно.</p>
+      <p class="ex">тест · четене · писане на код</p></div>
+    <div class="card" data-l="1"><div class="bn">1</div><h3>Шепот</h3>
+      <p>Чува ме само този до мен.</p>
+      <p class="ex">„Може ли химикалка?“ · помощ от съседа</p></div>
+    <div class="card" data-l="2"><div class="bn">2</div><h3>Работа по двойки</h3>
+      <p>Говорим по задачата, не по други теми.</p>
+      <p class="ex">работа по задачи · проверка на решение</p></div>
+    <div class="card" data-l="3"><div class="bn">3</div><h3>Представяне</h3>
+      <p>Говори един, останалите слушат.</p>
+      <p class="ex">отговор на дъската · демо на проект</p></div>
+    <div class="card" data-l="4"><div class="bn">4</div><h3>Прекалено</h3>
+      <p>Извън целта. Връщаме се веднага.</p>
+      <p class="ex">шумът пречи на съседния клас</p></div>
+  </div>
+  <footer>Затвори с <span class="hl">V</span> или с клик. Шумомерът показва текущото ниво в горната лента.</footer>
+</div>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const fill=$('#fill'), thrEl=$('#thr'), peakEl=$('#peak'), lmark=$('#lmark'), num=$('#num'),
+        stateEl=$('#state'), sThr=$('#sThr'), sTgt=$('#sTgt'), sStreak=$('#sStreak'),
+        sOver=$('#sOver'), sPeak=$('#sPeak'), devSel=$('#dev'), deny=$('#deny'),
+        board=$('#board'), meterBox=$('#meter'), contract=$('#contract');
+  const lvlEls = [...document.querySelectorAll('#levels .lvl')];
+  const cardEls = [...document.querySelectorAll('#cards .card')];
+  const tgtBtns = [...document.querySelectorAll('.tg button[data-t]')];
+
+  // ---- tuning ------------------------------------------------------------
+  const FLOOR_DB = -68, TOP_DB = -18;   // dBFS → 0..100 mapping
+  let thr = 55, sens = 1, target = 2;
+  const smooth = 0.22;
+  let peak = 0, streakS = 0, overS = 0, lastT = 0, paused = false, running = false;
+  let level = 0, curLevel = 0;
+
+  // voice-level bands derived from the noise threshold
+  function band(w){
+    if(w < thr*0.30) return 0;
+    if(w < thr*0.58) return 1;
+    if(w <= thr)     return 2;
+    if(w < thr+16)   return 3;
+    return 4;
+  }
+
+  // ---- audio -------------------------------------------------------------
+  let ac=null, analyser=null, buf=null, stream=null;
+
+  function mapLevel(dbfs){
+    const t = (dbfs - FLOOR_DB) / (TOP_DB - FLOOR_DB);
+    return Math.max(0, Math.min(100, t*100*sens));
+  }
+
+  // synthetic signal path, used to verify the meter without a microphone
+  window.__selftest = (hz=440, amp=0.05, ms=1500) => {
+    if(!ac){
+      ac = new (window.AudioContext||window.webkitAudioContext)();
+      analyser = ac.createAnalyser(); analyser.fftSize = 2048; analyser.smoothingTimeConstant = 0.4;
+      buf = new Float32Array(analyser.fftSize);
+      running = true; paused = false; lastT = performance.now(); schedule();
+      ac.resume && ac.resume();
+    }
+    const o=ac.createOscillator(), g=ac.createGain();
+    o.frequency.value=hz; g.gain.value=amp; o.connect(g).connect(analyser);
+    o.start(); setTimeout(()=>{try{o.stop()}catch(e){}}, ms); return 'tone '+hz+' amp '+amp;
+  };
+
+  async function listDevices(){
+    try{
+      const ds = await navigator.mediaDevices.enumerateDevices();
+      const mics = ds.filter(d=>d.kind==='audioinput');
+      // device labels come from the OS, not from the network; escaped defensively
+      devSel.innerHTML = mics.length
+        ? mics.map((d,i)=>{
+            const nm = (d.label || ('Микрофон '+(i+1))).replace(/[<>&"]/g,'');
+            return `<option value="${d.deviceId}">${nm}</option>`;
+          }).join('')
+        : '<option value="">няма открит микрофон</option>';
+    }catch(e){ devSel.innerHTML='<option value="">—</option>'; }
+    devSel.style.borderColor = (devSel.value ? '#263040' : 'var(--bad)');
+  }
+
+  async function start(){
+    if(running) return;
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false,
+               deviceId: devSel.value ? {exact:devSel.value} : undefined}
+      });
+    }catch(err){
+      deny.style.display='block';
+      deny.innerHTML = `<b>Няма достъп до микрофона.</b><br>
+        • Провери дали браузърът иска разрешение (иконата до адреса).<br>
+        • Страницата трябва да е на <span class="hl">https://</span>, <span class="hl">localhost</span>
+          или отворен локален файл.<br>
+        • Ако училищната политика блокира микрофона, използвай USB микрофон.<br>
+        <span style="color:#7c8794">Причина: ${err.name}</span>`;
+      return;
+    }
+    ac = new (window.AudioContext||window.webkitAudioContext)();
+    if(ac.state === 'suspended'){ try{ await ac.resume(); }catch(e){} }
+    analyser = ac.createAnalyser(); analyser.fftSize = 2048; analyser.smoothingTimeConstant = 0.4;
+    buf = new Float32Array(analyser.fftSize);
+    ac.createMediaStreamSource(stream).connect(analyser);
+    running = true; paused = false; lastT = performance.now();
+    deny.style.display='none';
+    $('#btnStart').textContent='Стоп'; $('#btnStart').onclick = stop;
+    await listDevices(); schedule();
+  }
+
+  function stop(){
+    if(stream) stream.getTracks().forEach(t=>t.stop());
+    if(ac) ac.close();
+    ac=null; running=false; paused=true;
+    $('#btnStart').textContent='Старт'; $('#btnStart').onclick = start;
+    stateEl.textContent='—'; fill.style.width='0%';
+  }
+
+  function measure(){
+    analyser.getFloatTimeDomainData(buf);
+    let s=0; for(let i=0;i<buf.length;i++) s+=buf[i]*buf[i];
+    const rms = Math.sqrt(s/buf.length);
+    return mapLevel(rms>0 ? 20*Math.log10(rms) : -100);
+  }
+
+  // ---- rendering ---------------------------------------------------------
+  function paint(){
+    const w = Math.min(100, level);
+    fill.style.width = w+'%';
+    peak = Math.max(peak*0.985, w);
+    peakEl.style.left = Math.min(99.6, peak)+'%';
+    num.firstChild.nodeValue = Math.round(w);
+
+    curLevel = band(w);
+    lvlEls.forEach(el => el.classList.toggle('now', +el.dataset.l === curLevel));
+
+    let txt, color;
+    if(curLevel <= target){ txt='В НОРМАТА'; color='var(--ok)'; }
+    else if(curLevel === target+1){ txt='МАЛКО НАД ЦЕЛТА'; color='var(--warn)'; }
+    else { txt='ПРЕКАЛЕНО ШУМНО'; color='var(--bad)'; }
+    stateEl.textContent = txt + ' · ниво ' + curLevel;
+    stateEl.style.color = color;
+    board.classList.toggle('over', curLevel >= target+2);
+    sPeak.textContent = Math.round(peak);
+  }
+
+  function tick(now){
+    if(!running) return;
+    if(paused){ lastT = now; schedule(); return; }
+    const dt = Math.min(0.2, (now-lastT)/1000); lastT = now;
+    const raw = measure();
+    const prev = parseFloat(fill.style.width)||0;
+    level = prev + smooth*(raw - prev);
+    paint();
+    if(curLevel > target){ overS += dt; streakS = 0; } else { streakS += dt; }
+    sStreak.textContent = streakS.toFixed(0)+' s';
+    sOver.textContent = overS.toFixed(0)+' s';
+    schedule();
+  }
+  function schedule(){ requestAnimationFrame(tick); }
+
+  // ---- threshold / target ------------------------------------------------
+  function drawThr(){
+    thrEl.style.left = thr+'%'; sThr.textContent = Math.round(thr);
+    lmark.innerHTML = [
+      [thr*0.30,'0'], [thr*0.58,'1'], [thr,'2'], [thr+16,'3']
+    ].map(([p,n])=>`<span style="position:absolute;left:${p}%;top:.4vh;transform:translateX(-50%);
+        font-size:1.8vh;color:#465568;font-weight:700">${n}</span>`).join('');
+    try{ localStorage.setItem('shumen.thr', String(thr)); }catch(e){}
+  }
+  try{ const t = parseFloat(localStorage.getItem('shumen.thr')); if(!isNaN(t)) thr = t; }catch(e){}
+
+  function setTarget(v){
+    target = Math.max(0, Math.min(4, v));
+    sTgt.textContent = target;
+    tgtBtns.forEach(b=>b.classList.toggle('on', +b.dataset.t === target));
+    cardEls.forEach(c=>c.classList.toggle('tgt', +c.dataset.l === target));
+    lvlEls.forEach(el=>el.classList.toggle('target', +el.dataset.l === target));
+    try{ localStorage.setItem('shumen.target', String(target)); }catch(e){}
+  }
+
+  const sensEl = $('#sens');
+  sensEl.addEventListener('input', ()=>{ sens = parseFloat(sensEl.value)||1; });
+
+  meterBox.addEventListener('click', e=>{
+    const r = meterBox.getBoundingClientRect();
+    thr = Math.max(5, Math.min(95, ((e.clientX-r.left)/r.width)*100));
+    drawThr();
+  });
+
+  tgtBtns.forEach(b => b.onclick = ()=> setTarget(+b.dataset.t));
+  $('#btnReset').onclick = ()=>{ streakS=0; overS=0; peak=0; };
+  $('#btnFs').onclick = toggleFs;
+  $('#btnStart').onclick = start;
+  $('#btnContract').onclick = ()=> toggleContract();
+  contract.addEventListener('click', e=>{ if(e.target === contract) toggleContract(false); });
+  cardEls.forEach(c => c.onclick = ()=> setTarget(+c.dataset.l));
+
+  function toggleContract(force){
+    const show = force===undefined ? !contract.classList.contains('show') : force;
+    contract.classList.toggle('show', show);
+  }
+  function toggleFs(){
+    if(!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  }
+
+  document.addEventListener('keydown', e=>{
+    const k = e.key;
+    if(k==='f'||k==='F'||k==='а'||k==='А') toggleFs();
+    if(k==='v'||k==='V'||k==='в'||k==='В') toggleContract();
+    if(k===' '){ paused=!paused; e.preventDefault(); }
+    if(k==='r'||k==='R'){ streakS=0; overS=0; peak=0; }
+    if(k==='ArrowUp'){ thr=Math.min(95,thr+2); drawThr(); }
+    if(k==='ArrowDown'){ thr=Math.max(5,thr-2); drawThr(); }
+  });
+
+  try{ const t = parseInt(localStorage.getItem('shumen.target'),10); if(!isNaN(t)) target = t; }catch(e){}
+  drawThr(); setTarget(target); listDevices();
+  navigator.mediaDevices?.addEventListener?.('devicechange', listDevices);
+  window.__getState = ()=>({thr, sens, target, curLevel, running, paused, streakS, overS, peak});
+})();
+</script>
+</body>
+</html>
