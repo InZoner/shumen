@@ -201,7 +201,7 @@
   let peak = 0, streakS = 0, overS = 0, lastT = 0, paused = false, running = false;
   let level = 0, curLevel = 0;
   // alarm: fires after the class stays above the target level for `alarmAfter` seconds
-  let driftS = 0, nextAlarmAt = 20, alarmAfter = 20, alarmOn = true;
+  let driftS = 0, driftStartAt = 0, nextAlarmAt = 20, alarmAfter = 20, alarmOn = true;
   let alarmCount = 0, alarmHideAt = 0;
 
   // voice-level bands derived from the noise threshold
@@ -281,7 +281,7 @@
   function stop(){
     if(stream) stream.getTracks().forEach(t=>t.stop());
     if(ac) ac.close();
-    ac=null; running=false; paused=true;
+    ac=null; running=false; paused=true; unschedule();
     $('#btnStart').textContent='Старт'; $('#btnStart').onclick = start;
     stateEl.textContent='—'; fill.style.width='0%';
   }
@@ -356,25 +356,34 @@
 
   function tick(now){
     if(!running) return;
-    if(paused){ lastT = now; schedule(); return; }
-    const dt = Math.min(0.2, (now-lastT)/1000); lastT = now;
+    if(paused){ lastT = now; return; }
+    const dtRaw = Math.max(0, (now-lastT)/1000); lastT = now;
+    const dt = Math.min(0.2, dtRaw);     // visual smoothing stays stable
+    const dtC = Math.min(5, dtRaw);      // counters use real elapsed time
     const raw = measure();
     const prev = parseFloat(fill.style.width)||0;
     level = prev + smooth*(raw - prev);
     paint();
     if(curLevel > target){
-      overS += dt; streakS = 0; driftS += dt;
+      overS += dtC; streakS = 0;
+      if(!driftStartAt) driftStartAt = now;
+      driftS = (now - driftStartAt)/1000;   // wall-clock: safe under background throttling
       if(driftS >= nextAlarmAt){ fireAlarm(); nextAlarmAt = driftS + alarmAfter; }
     } else {
-      streakS += dt; driftS = 0; nextAlarmAt = alarmAfter;
+      streakS += dtC; driftStartAt = 0; driftS = 0; nextAlarmAt = alarmAfter;
     }
     sStreak.textContent = streakS.toFixed(0)+' s';
     sOver.textContent = overS.toFixed(0)+' s';
     sDrift.textContent = driftS > 0 ? Math.max(0, alarmAfter - driftS).toFixed(0)+' s' : '—';
     if(alarmMsg.classList.contains('show') && now > alarmHideAt) alarmMsg.classList.remove('show');
-    schedule();
   }
-  function schedule(){ requestAnimationFrame(tick); }
+  // driven by a timer, not requestAnimationFrame: rAF stops when the tab is
+  // hidden, which would silently freeze the meter (and the alarm) during a lesson
+  let timerId = null;
+  function schedule(){
+    if(timerId === null) timerId = setInterval(()=>{ if(running) tick(performance.now()); }, 60);
+  }
+  function unschedule(){ if(timerId !== null){ clearInterval(timerId); timerId = null; } }
 
   // ---- threshold / target ------------------------------------------------
   function drawThr(){
@@ -427,7 +436,7 @@
     setTimeout(()=>alarmMsg.classList.remove('show'), 1200);
     try{ if(alarmOn) playAlarm(); }catch(e){}
   };
-  $('#btnReset').onclick = ()=>{ streakS=0; overS=0; peak=0; };
+  $('#btnReset').onclick = ()=>{ streakS=0; overS=0; peak=0; driftS=0; driftStartAt=0; nextAlarmAt=alarmAfter; };
   $('#btnFs').onclick = toggleFs;
   $('#btnStart').onclick = start;
   $('#btnContract').onclick = ()=> toggleContract();
@@ -448,7 +457,7 @@
     if(k==='f'||k==='F'||k==='а'||k==='А') toggleFs();
     if(k==='v'||k==='V'||k==='в'||k==='В') toggleContract();
     if(k===' '){ paused=!paused; e.preventDefault(); }
-    if(k==='r'||k==='R'){ streakS=0; overS=0; peak=0; driftS=0; nextAlarmAt=alarmAfter; }
+    if(k==='r'||k==='R'){ streakS=0; overS=0; peak=0; driftS=0; driftStartAt=0; nextAlarmAt=alarmAfter; }
     if(k==='a'||k==='A'||k==='а'||k==='А') setSound(!alarmOn);
     if(k==='ArrowUp'){ thr=Math.min(95,thr+2); drawThr(); }
     if(k==='ArrowDown'){ thr=Math.max(5,thr-2); drawThr(); }
