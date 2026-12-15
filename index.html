@@ -84,6 +84,16 @@
   .card[data-l="3"] .bn{color:#e67e22}
   .card[data-l="4"] .bn{color:#e74c3c}
   #contract footer{font-size:1.8vh;color:var(--dim)}
+
+  /* alarm */
+  #alarmMsg{position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(120,10,10,.55);z-index:60;font-size:11vh;font-weight:900;color:#fff;
+    letter-spacing:.04em;text-shadow:0 0 30px #000;pointer-events:none;text-align:center;padding:2vw}
+  #alarmMsg.show{display:flex;animation:apulse .5s infinite alternate}
+  @keyframes apulse{from{background:rgba(120,10,10,.30)}to{background:rgba(190,25,25,.8)}}
+  input[type=number]{background:var(--panel);color:var(--fg);border:1px solid var(--line);
+    border-radius:6px;padding:.35em .45em;font-size:1.5vh;width:5.2em}
+  button.off{color:#7c8794}
 </style>
 </head>
 <body>
@@ -95,7 +105,10 @@
       <button data-t="3">3</button><button data-t="4">4</button>
     </span>
     <span class="sp"></span>
-    <span class="tg">Чувствителност <input id="sens" type="range" min="0.5" max="3" step="0.05" value="1" style="width:12vw"></span>
+    <span class="tg">Чувствителност <input id="sens" type="range" min="0.5" max="3" step="0.05" value="1" style="width:10vw"></span>
+    <span class="tg">Аларма при &gt; <input id="alarmAfter" type="number" min="3" max="120" step="1" value="20"> s</span>
+    <button id="btnSound">Звук: вкл</button>
+    <button id="btnTest">Тест звук</button>
     <select id="dev" title="Микрофон"></select>
     <button id="btnStart">Старт</button>
     <button id="btnContract" title="Дъска с нивата (V)">Нива на гласа</button>
@@ -127,6 +140,7 @@
         <div>Целево ниво: <span class="v" id="sTgt">2</span></div>
         <div>Тишина подред: <span class="v" id="sStreak">0 s</span></div>
         <div>Над целта: <span class="v" id="sOver">0 s</span></div>
+        <div>До аларма: <span class="v" id="sDrift">—</span></div>
         <div>Пик: <span class="v" id="sPeak">0</span></div>
       </div>
       <div style="flex:1"></div>
@@ -142,6 +156,8 @@
   <footer>Микрофонът се използва само за измерване на силата на звука в браузъра. Нищо не се записва,
     не се изпраща по мрежата и не се съхранява на диска.</footer>
 </div>
+
+<div id="alarmMsg">АЛАРМА</div>
 
 <div id="contract">
   <header><b>Нива на гласа в часа</b> <span style="color:#7c8794">— договорка с класа · избраната цел е оградена</span></header>
@@ -172,6 +188,8 @@
         stateEl=$('#state'), sThr=$('#sThr'), sTgt=$('#sTgt'), sStreak=$('#sStreak'),
         sOver=$('#sOver'), sPeak=$('#sPeak'), devSel=$('#dev'), deny=$('#deny'),
         board=$('#board'), meterBox=$('#meter'), contract=$('#contract');
+  const sDrift=$('#sDrift'), alarmMsg=$('#alarmMsg'), alarmAfterEl=$('#alarmAfter'),
+        btnSound=$('#btnSound'), btnTest=$('#btnTest');
   const lvlEls = [...document.querySelectorAll('#levels .lvl')];
   const cardEls = [...document.querySelectorAll('#cards .card')];
   const tgtBtns = [...document.querySelectorAll('.tg button[data-t]')];
@@ -182,6 +200,9 @@
   const smooth = 0.22;
   let peak = 0, streakS = 0, overS = 0, lastT = 0, paused = false, running = false;
   let level = 0, curLevel = 0;
+  // alarm: fires after the class stays above the target level for `alarmAfter` seconds
+  let driftS = 0, nextAlarmAt = 20, alarmAfter = 20, alarmOn = true;
+  let alarmCount = 0, alarmHideAt = 0;
 
   // voice-level bands derived from the noise threshold
   function band(w){
@@ -202,8 +223,8 @@
 
   // synthetic signal path, used to verify the meter without a microphone
   window.__selftest = (hz=440, amp=0.05, ms=1500) => {
-    if(!ac){
-      ac = new (window.AudioContext||window.webkitAudioContext)();
+    if(!ac) ac = new (window.AudioContext||window.webkitAudioContext)();
+    if(!analyser){
       analyser = ac.createAnalyser(); analyser.fftSize = 2048; analyser.smoothingTimeConstant = 0.4;
       buf = new Float32Array(analyser.fftSize);
       running = true; paused = false; lastT = performance.now(); schedule();
@@ -246,7 +267,7 @@
         <span style="color:#7c8794">Причина: ${err.name}</span>`;
       return;
     }
-    ac = new (window.AudioContext||window.webkitAudioContext)();
+    if(!ac) ac = new (window.AudioContext||window.webkitAudioContext)();
     if(ac.state === 'suspended'){ try{ await ac.resume(); }catch(e){} }
     analyser = ac.createAnalyser(); analyser.fftSize = 2048; analyser.smoothingTimeConstant = 0.4;
     buf = new Float32Array(analyser.fftSize);
@@ -270,6 +291,46 @@
     let s=0; for(let i=0;i<buf.length;i++) s+=buf[i]*buf[i];
     const rms = Math.sqrt(s/buf.length);
     return mapLevel(rms>0 ? 20*Math.log10(rms) : -100);
+  }
+
+  // ---- alarm sound (Web Audio, no audio files needed) --------------------
+  function ensureAc(){
+    if(!ac) ac = new (window.AudioContext||window.webkitAudioContext)();
+    if(ac.state === 'suspended'){ ac.resume().catch(()=>{}); }
+    return ac;
+  }
+
+  function beep(c, t, freq, dur, vol=0.28){
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t+0.015);
+    g.gain.exponentialRampToValueAtTime(0.0008, t+dur);
+    o.connect(g).connect(c.destination);
+    if(window.__tap) g.connect(window.__tap);   // test hook, inert in normal use
+    o.start(t); o.stop(t+dur+0.03);
+  }
+
+  // two rounds of a rising three-chime pattern — attention-grabbing, not painful
+  function playAlarm(){
+    if(!alarmOn) return false;
+    const c = ensureAc(), t0 = c.currentTime + 0.03;
+    for(let r=0; r<2; r++){
+      for(let i=0; i<3; i++){
+        const t = t0 + r*1.45 + i*0.30;
+        beep(c, t, 988, 0.16);
+        beep(c, t+0.16, 1319, 0.14);
+      }
+    }
+    alarmCount++;
+    return true;
+  }
+
+  function fireAlarm(){
+    alarmMsg.classList.add('show');
+    alarmHideAt = performance.now() + 4200;
+    setTimeout(()=>alarmMsg.classList.remove('show'), 4200);
+    try{ playAlarm(); }catch(e){ alarmMsg.textContent = 'АЛАРМА · звукът е блокиран'; }
   }
 
   // ---- rendering ---------------------------------------------------------
@@ -301,9 +362,16 @@
     const prev = parseFloat(fill.style.width)||0;
     level = prev + smooth*(raw - prev);
     paint();
-    if(curLevel > target){ overS += dt; streakS = 0; } else { streakS += dt; }
+    if(curLevel > target){
+      overS += dt; streakS = 0; driftS += dt;
+      if(driftS >= nextAlarmAt){ fireAlarm(); nextAlarmAt = driftS + alarmAfter; }
+    } else {
+      streakS += dt; driftS = 0; nextAlarmAt = alarmAfter;
+    }
     sStreak.textContent = streakS.toFixed(0)+' s';
     sOver.textContent = overS.toFixed(0)+' s';
+    sDrift.textContent = driftS > 0 ? Math.max(0, alarmAfter - driftS).toFixed(0)+' s' : '—';
+    if(alarmMsg.classList.contains('show') && now > alarmHideAt) alarmMsg.classList.remove('show');
     schedule();
   }
   function schedule(){ requestAnimationFrame(tick); }
@@ -338,6 +406,27 @@
   });
 
   tgtBtns.forEach(b => b.onclick = ()=> setTarget(+b.dataset.t));
+
+  // ---- alarm controls ----------------------------------------------------
+  function setAlarmAfter(v){
+    alarmAfter = Math.max(3, Math.min(120, Math.round(v||20)));
+    alarmAfterEl.value = alarmAfter;
+    nextAlarmAt = driftS + alarmAfter;
+    try{ localStorage.setItem('shumen.alarmAfter', String(alarmAfter)); }catch(e){}
+  }
+  function setSound(on){
+    alarmOn = !!on;
+    btnSound.textContent = alarmOn ? 'Звук: вкл' : 'Звук: изкл';
+    btnSound.classList.toggle('off', !alarmOn);
+    try{ localStorage.setItem('shumen.alarmOn', alarmOn ? '1' : '0'); }catch(e){}
+  }
+  alarmAfterEl.addEventListener('change', ()=> setAlarmAfter(parseInt(alarmAfterEl.value,10)));
+  btnSound.onclick = ()=> setSound(!alarmOn);
+  btnTest.onclick = ()=>{
+    alarmMsg.classList.add('show'); alarmHideAt = performance.now() + 1200;
+    setTimeout(()=>alarmMsg.classList.remove('show'), 1200);
+    try{ if(alarmOn) playAlarm(); }catch(e){}
+  };
   $('#btnReset').onclick = ()=>{ streakS=0; overS=0; peak=0; };
   $('#btnFs').onclick = toggleFs;
   $('#btnStart').onclick = start;
@@ -359,15 +448,27 @@
     if(k==='f'||k==='F'||k==='а'||k==='А') toggleFs();
     if(k==='v'||k==='V'||k==='в'||k==='В') toggleContract();
     if(k===' '){ paused=!paused; e.preventDefault(); }
-    if(k==='r'||k==='R'){ streakS=0; overS=0; peak=0; }
+    if(k==='r'||k==='R'){ streakS=0; overS=0; peak=0; driftS=0; nextAlarmAt=alarmAfter; }
+    if(k==='a'||k==='A'||k==='а'||k==='А') setSound(!alarmOn);
     if(k==='ArrowUp'){ thr=Math.min(95,thr+2); drawThr(); }
     if(k==='ArrowDown'){ thr=Math.max(5,thr-2); drawThr(); }
   });
 
   try{ const t = parseInt(localStorage.getItem('shumen.target'),10); if(!isNaN(t)) target = t; }catch(e){}
+  try{
+    const a = parseInt(localStorage.getItem('shumen.alarmAfter'),10);
+    if(!isNaN(a)) setAlarmAfter(a);
+    const s = localStorage.getItem('shumen.alarmOn');
+    if(s !== null) setSound(s === '1');
+  }catch(e){}
+  setAlarmAfter(parseInt(alarmAfterEl.value,10));
+  setSound(alarmOn);
   drawThr(); setTarget(target); listDevices();
   navigator.mediaDevices?.addEventListener?.('devicechange', listDevices);
-  window.__getState = ()=>({thr, sens, target, curLevel, running, paused, streakS, overS, peak});
+  window.__getState = ()=>({thr, sens, target, curLevel, running, paused, streakS, overS, peak,
+                            driftS, alarmAfter, alarmOn, alarmCount, nextAlarmAt});
+  window.__playAlarm = ()=> playAlarm();
+  window.__getAc = ()=> ac;
 })();
 </script>
 </body>
